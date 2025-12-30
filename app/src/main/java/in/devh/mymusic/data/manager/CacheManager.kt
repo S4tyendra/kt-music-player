@@ -76,8 +76,8 @@ class CacheManager @Inject constructor(
     /**
      * Get total cache size in bytes
      */
-    fun getCacheSize(): Long {
-        return cacheDir.walkTopDown()
+    suspend fun getCacheSize(): Long = withContext(Dispatchers.IO) {
+        return@withContext cacheDir.walkTopDown()
             .filter { it.isFile }
             .map { it.length() }
             .sum()
@@ -86,8 +86,8 @@ class CacheManager @Inject constructor(
     /**
      * Get total download size in bytes
      */
-    fun getDownloadSize(): Long {
-        return downloadDir.walkTopDown()
+    suspend fun getDownloadSize(): Long = withContext(Dispatchers.IO) {
+        return@withContext downloadDir.walkTopDown()
             .filter { it.isFile }
             .map { it.length() }
             .sum()

@@ -41,6 +41,8 @@ class MusicController @Inject constructor(
 
     private var mediaControllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    private var crossfadeDuration: Int = 0
+    private var crossfadeJob: Job? = null
 
     private val _musicState = MutableStateFlow(MusicState())
     val musicState: StateFlow<MusicState> = _musicState.asStateFlow()
@@ -77,6 +79,10 @@ class MusicController @Inject constructor(
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 updateState()
                 autoDownloadUpcoming()
+                // Start crossfade for automatic transitions
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && crossfadeDuration > 0) {
+                    startCrossfadeIn()
+                }
             }
             
             override fun onPositionDiscontinuity(
@@ -85,6 +91,10 @@ class MusicController @Inject constructor(
                 reason: Int
             ) {
                 updateState()
+                // Monitor for approaching end of track to start crossfade out
+                if (crossfadeDuration > 0) {
+                    monitorCrossfade()
+                }
             }
             
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -93,6 +103,59 @@ class MusicController @Inject constructor(
             }
         })
         updateState()
+        if (crossfadeDuration > 0) {
+            monitorCrossfade()
+        }
+    }
+
+    private fun monitorCrossfade() {
+        if (crossfadeDuration <= 0) return
+
+        crossfadeJob?.cancel()
+        crossfadeJob = scope.launch {
+            while (isActive) {
+                mediaController?.let { player ->
+                    val remaining = player.duration - player.currentPosition
+                    if (remaining in 1..crossfadeDuration.toLong() && player.hasNextMediaItem()) {
+                        // Start fade out
+                        startCrossfadeOut(remaining)
+                        return@launch
+                    }
+                }
+                delay(100) // Check every 100ms
+            }
+        }
+    }
+
+    private fun startCrossfadeOut(remainingMs: Long) {
+        scope.launch {
+            val steps = 20
+            val delayMs = remainingMs / steps
+            mediaController?.let { player ->
+                for (i in steps downTo 0) {
+                    if (!isActive) break
+                    val volume = i.toFloat() / steps
+                    player.volume = volume
+                    delay(delayMs)
+                }
+            }
+        }
+    }
+
+    private fun startCrossfadeIn() {
+        scope.launch {
+            val steps = 20
+            val delayMs = crossfadeDuration / steps.toLong()
+            mediaController?.let { player ->
+                player.volume = 0f
+                for (i in 0..steps) {
+                    if (!isActive) break
+                    val volume = i.toFloat() / steps
+                    player.volume = volume
+                    delay(delayMs)
+                }
+            }
+        }
     }
 
     private fun updateState() {
@@ -128,9 +191,15 @@ class MusicController @Inject constructor(
     private fun applyCrossfade() {
         scope.launch {
             val settings = settingsDataStore.settingsFlow.first()
-            // Note: Media3 doesn't have built-in crossfade like ExoPlayer v2
-            // This would require custom audio processing
-            // For now, we'll just store the setting
+            crossfadeDuration = settings.crossfadeDuration
+            // Restart monitoring if crossfade is enabled
+            if (crossfadeDuration > 0) {
+                monitorCrossfade()
+            } else {
+                crossfadeJob?.cancel()
+                // Reset volume to normal if crossfade is disabled
+                mediaController?.volume = 1f
+            }
         }
     }
 
@@ -335,7 +404,12 @@ class MusicController @Inject constructor(
     }
 
     fun cleanup() {
+        crossfadeJob?.cancel()
         scope.cancel()
+    }
+
+    fun refreshCrossfadeSettings() {
+        applyCrossfade()
     }
 }
 

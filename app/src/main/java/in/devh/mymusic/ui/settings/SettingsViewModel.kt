@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import `in`.devh.mymusic.data.local.AppSettings
 import `in`.devh.mymusic.data.local.SettingsDataStore
 import `in`.devh.mymusic.data.manager.CacheManager
+import `in`.devh.mymusic.player.MusicController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,7 +18,8 @@ import javax.inject.Inject
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsDataStore: SettingsDataStore,
-    private val cacheManager: CacheManager
+    private val cacheManager: CacheManager,
+    private val musicController: MusicController
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsDataStore.settingsFlow
@@ -49,6 +51,7 @@ class SettingsViewModel @Inject constructor(
     fun updateCrossfadeDuration(duration: Int) {
         viewModelScope.launch {
             settingsDataStore.updateCrossfadeDuration(duration)
+            musicController.refreshCrossfadeSettings()
         }
     }
 
