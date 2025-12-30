@@ -69,8 +69,9 @@ class SongDeserializer : JsonDeserializer<Song> {
         } else null
 
         // Parse download URLs
+        val downloadUrlListType = object : TypeToken<List<DownloadUrl>>() {}.type
         val downloadUrls: List<DownloadUrl>? = if (jsonObject.has("downloadUrl")) {
-            context.deserialize(jsonObject.get("downloadUrl"), imageListType)
+            context.deserialize(jsonObject.get("downloadUrl"), downloadUrlListType)
         } else null
 
         return Song(

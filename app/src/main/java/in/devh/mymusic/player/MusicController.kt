@@ -97,6 +97,15 @@ class MusicController @Inject constructor(
                 }
             }
             
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                android.util.Log.e("MusicController", "Playback error: ${error.message}")
+                android.util.Log.e("MusicController", "Current song: ${_musicState.value.currentSong?.name}")
+                android.util.Log.e("MusicController", "Song ID: ${_musicState.value.currentSong?.id}")
+                android.util.Log.e("MusicController", "Download URL: ${_musicState.value.currentSong?.getDownloadUrl()}")
+                android.util.Log.e("MusicController", "Song URL: ${_musicState.value.currentSong?.url}")
+                updateState()
+            }
+
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                  updateState()
                  saveQueue()
@@ -205,7 +214,35 @@ class MusicController @Inject constructor(
 
     fun playSong(song: Song, clearQueue: Boolean = false) {
         scope.launch {
-            val mediaItem = createMediaItem(song)
+            // Ensure we have valid playback URLs (downloadUrl with audio streams)
+            // Note: song.url is just a web page URL, not playable audio
+            val playableSong = if (song.downloadUrl.isNullOrEmpty()) {
+                // Song from cache without downloadUrl, fetch fresh data from API
+                android.util.Log.w("MusicController", "Song ${song.name} has no downloadUrl, fetching from API...")
+                try {
+                    val result = repository.getSongById(song.id)
+                    if (result.isSuccess) {
+                        val freshSong = result.getOrNull()
+                        if (freshSong != null && !freshSong.downloadUrl.isNullOrEmpty()) {
+                            android.util.Log.d("MusicController", "Successfully fetched song with ${freshSong.downloadUrl?.size} download URLs")
+                            freshSong
+                        } else {
+                            android.util.Log.e("MusicController", "Fetched song still has no downloadUrl")
+                            song
+                        }
+                    } else {
+                        android.util.Log.e("MusicController", "Failed to fetch song: ${result.exceptionOrNull()?.message}")
+                        song
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("MusicController", "Error fetching song: ${e.message}")
+                    song
+                }
+            } else {
+                song
+            }
+
+            val mediaItem = createMediaItem(playableSong)
 
             mediaController?.let { player ->
                 if (clearQueue) {
@@ -217,7 +254,7 @@ class MusicController @Inject constructor(
                     // Check if song is already in queue
                     var index = -1
                     for (i in 0 until player.mediaItemCount) {
-                        if (player.getMediaItemAt(i).mediaId == song.id) {
+                        if (player.getMediaItemAt(i).mediaId == playableSong.id) {
                             index = i
                             break
                         }
@@ -330,7 +367,27 @@ class MusicController @Inject constructor(
     private suspend fun createMediaItem(song: Song): MediaItem {
         // Try to use cached/downloaded file first
         val localPath = cacheManager.getDownloadedOrCachedPath(song.id)
-        val uri = localPath ?: song.getDownloadUrl() ?: song.url ?: ""
+
+        // Build URI with fallback chain: localPath -> downloadUrl (NEVER use song.url - it's a web page!)
+        val uri = when {
+            !localPath.isNullOrBlank() -> {
+                android.util.Log.d("MusicController", "Using local path for ${song.name}: $localPath")
+                localPath
+            }
+            else -> {
+                val downloadUrl = song.getDownloadUrl()
+                if (!downloadUrl.isNullOrBlank()) {
+                    android.util.Log.d("MusicController", "Using download URL for ${song.name}: $downloadUrl")
+                    downloadUrl
+                } else {
+                    // No valid audio URL - song.url is a web page, not audio!
+                    android.util.Log.e("MusicController", "No valid audio URL for: ${song.name} (${song.id})")
+                    android.util.Log.e("MusicController", "downloadUrl: ${song.downloadUrl}")
+                    android.util.Log.e("MusicController", "song.url (web page): ${song.url}")
+                    "" // Empty string will trigger error in player
+                }
+            }
+        }
 
         return MediaItem.Builder()
             .setUri(uri)

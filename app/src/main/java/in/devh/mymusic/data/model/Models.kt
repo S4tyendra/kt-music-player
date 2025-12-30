@@ -50,9 +50,65 @@ data class Song(
     }
     
     fun getDownloadUrl(quality: String = "320kbps"): String? {
-        // Try to find requested quality, otherwise return highest
-        return downloadUrl?.find { it.quality == quality }?.url
-            ?: downloadUrl?.lastOrNull()?.url
+        return try {
+            if (downloadUrl == null) return null
+
+            // Cast to List<Any> to handle runtime type mismatch
+            // At runtime, downloadUrl might contain Image objects instead of DownloadUrl
+            @Suppress("UNCHECKED_CAST")
+            val anyList = downloadUrl as? List<Any> ?: return null
+
+            // Find by quality
+            var foundUrl: String? = null
+            for (item in anyList) {
+                try {
+                    // Try to access as DownloadUrl
+                    val itemQuality = when (item) {
+                        is DownloadUrl -> item.quality
+                        is Image -> item.quality
+                        else -> {
+                            // Use reflection as last resort
+                            item.javaClass.getMethod("getQuality").invoke(item) as? String
+                        }
+                    }
+
+                    if (itemQuality == quality) {
+                        foundUrl = when (item) {
+                            is DownloadUrl -> item.url
+                            is Image -> item.url
+                            else -> item.javaClass.getMethod("getUrl").invoke(item) as? String
+                        }
+                        break
+                    }
+                } catch (e: Exception) {
+                    continue
+                }
+            }
+
+            // If not found, get last item
+            if (foundUrl == null && anyList.isNotEmpty()) {
+                val lastItem = anyList.last()
+                foundUrl = when (lastItem) {
+                    is DownloadUrl -> lastItem.url
+                    is Image -> lastItem.url
+                    else -> lastItem.javaClass.getMethod("getUrl").invoke(lastItem) as? String
+                }
+            }
+
+            // Verify it's an audio URL
+            if (foundUrl != null && (foundUrl.contains(".mp4") || foundUrl.contains(".m4a") || foundUrl.contains("aac.saavncdn.com"))) {
+                foundUrl
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("Song", "Exception in getDownloadUrl for $name: ${e.message}")
+            android.util.Log.e("Song", "downloadUrl type: ${downloadUrl?.javaClass?.name}")
+            if (downloadUrl != null && downloadUrl.isNotEmpty()) {
+                android.util.Log.e("Song", "First item type: ${downloadUrl.first().javaClass.name}")
+            }
+            null
+        }
     }
     
     fun getArtistNames(): String {
@@ -82,12 +138,16 @@ data class Artist(
 )
 
 data class Image(
+    @SerializedName("quality")
     val quality: String,
+    @SerializedName("url")
     val url: String
 )
 
 data class DownloadUrl(
+    @SerializedName("quality")
     val quality: String,
+    @SerializedName("url")
     val url: String
 )
 
