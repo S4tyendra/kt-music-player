@@ -5,15 +5,15 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.room.Room
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import `in`.devh.mymusic.data.api.JioSaavnApi
+import `in`.devh.mymusic.data.local.*
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -49,6 +49,40 @@ object AppModule {
     @Singleton
     fun provideJioSaavnApi(retrofit: Retrofit): JioSaavnApi {
         return retrofit.create(JioSaavnApi::class.java)
+    }
+
+    @Provides
+    @Singleton
+    fun provideMusicDatabase(@ApplicationContext context: Context): MusicDatabase {
+        return Room.databaseBuilder(
+            context,
+            MusicDatabase::class.java,
+            "music_database"
+        ).build()
+    }
+
+    @Provides
+    @Singleton
+    fun provideSongDao(database: MusicDatabase): SongDao {
+        return database.songDao()
+    }
+
+    @Provides
+    @Singleton
+    fun providePlaylistDao(database: MusicDatabase): PlaylistDao {
+        return database.playlistDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideDownloadQueueDao(database: MusicDatabase): DownloadQueueDao {
+        return database.downloadQueueDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideSettingsDataStore(@ApplicationContext context: Context): SettingsDataStore {
+        return SettingsDataStore(context)
     }
 
     @OptIn(UnstableApi::class)

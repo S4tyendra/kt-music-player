@@ -1,6 +1,12 @@
 package `in`.devh.mymusic.data.model
 
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
+import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
+import com.google.gson.reflect.TypeToken
 
 data class ApiResponse<T>(
     val success: Boolean,
@@ -13,7 +19,10 @@ data class SearchResponse<T>(
     val results: List<T>
 )
 
+@Entity(tableName = "songs")
+@TypeConverters(Converters::class)
 data class Song(
+    @PrimaryKey
     val id: String,
     val name: String,
     val type: String?,
@@ -30,16 +39,20 @@ data class Song(
     val album: Album?,
     val artists: Artists?,
     val image: List<Image>?,
-    val downloadUrl: List<DownloadUrl>?
+    val downloadUrl: List<DownloadUrl>?,
+    val isFavorite: Boolean = false,
+    val isDownloaded: Boolean = false,
+    val localPath: String? = null,
+    val downloadedAt: Long? = null
 ) {
-    fun getImageUrl(): String? {
-        // Return highest quality or last
+    fun getImageUrl(quality: String = "high"): String? {
         return image?.lastOrNull()?.url
     }
     
-    fun getDownloadUrl(): String? {
-        // Return highest quality
-        return downloadUrl?.lastOrNull()?.url
+    fun getDownloadUrl(quality: String = "320kbps"): String? {
+        // Try to find requested quality, otherwise return highest
+        return downloadUrl?.find { it.quality == quality }?.url
+            ?: downloadUrl?.lastOrNull()?.url
     }
     
     fun getArtistNames(): String {
@@ -97,14 +110,18 @@ data class AlbumResult(
     val image: List<Image>?,
     val artist: String?,
     val url: String?,
-    val description: String?
+    val description: String?,
+    val year: String?,
+    val songCount: Int?,
+    val language: String?
 )
 
 data class ArtistResult(
     val id: String,
     val title: String,
     val image: List<Image>?,
-    val description: String?
+    val description: String?,
+    val type: String?
 )
 
 data class PlaylistResult(
@@ -112,5 +129,143 @@ data class PlaylistResult(
     val title: String,
     val image: List<Image>?,
     val language: String?,
-    val description: String?
+    val description: String?,
+    val url: String?,
+    val songCount: Int?
 )
+
+data class PlaylistDetail(
+    val id: String,
+    val name: String,
+    val description: String?,
+    val type: String?,
+    val year: String?,
+    val playCount: Long?,
+    val language: String?,
+    val explicitContent: Boolean?,
+    val songCount: Int?,
+    val url: String?,
+    val image: List<Image>?,
+    val songs: List<Song>?
+)
+
+data class AlbumDetail(
+    val id: String,
+    val name: String,
+    val description: String?,
+    val year: String?,
+    val type: String?,
+    val playCount: Long?,
+    val language: String?,
+    val explicitContent: Boolean?,
+    val songCount: Int?,
+    val url: String?,
+    val primaryArtists: List<Artist>?,
+    val featuredArtists: List<Artist>?,
+    val artists: List<Artist>?,
+    val image: List<Image>?,
+    val songs: List<Song>?
+)
+
+@Entity(tableName = "playlists")
+@TypeConverters(Converters::class)
+data class UserPlaylist(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val name: String,
+    val description: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val songIds: List<String> = emptyList(),
+    val coverImageUrl: String? = null
+)
+
+@Entity(tableName = "download_queue")
+data class DownloadQueueItem(
+    @PrimaryKey
+    val songId: String,
+    val priority: Int = 0,
+    val status: DownloadStatus = DownloadStatus.PENDING,
+    val progress: Int = 0,
+    val addedAt: Long = System.currentTimeMillis(),
+    val quality: String = "320kbps"
+)
+
+enum class DownloadStatus {
+    PENDING, DOWNLOADING, COMPLETED, FAILED, PAUSED
+}
+
+// Type converters for Room
+class Converters {
+    private val gson = Gson()
+
+    @TypeConverter
+    fun fromImageList(value: List<Image>?): String? {
+        return gson.toJson(value)
+    }
+
+    @TypeConverter
+    fun toImageList(value: String?): List<Image>? {
+        if (value == null) return null
+        val type = object : TypeToken<List<Image>>() {}.type
+        return gson.fromJson(value, type)
+    }
+
+    @TypeConverter
+    fun fromDownloadUrlList(value: List<DownloadUrl>?): String? {
+        return gson.toJson(value)
+    }
+
+    @TypeConverter
+    fun toDownloadUrlList(value: String?): List<DownloadUrl>? {
+        if (value == null) return null
+        val type = object : TypeToken<List<DownloadUrl>>() {}.type
+        return gson.fromJson(value, type)
+    }
+
+    @TypeConverter
+    fun fromArtists(value: Artists?): String? {
+        return gson.toJson(value)
+    }
+
+    @TypeConverter
+    fun toArtists(value: String?): Artists? {
+        if (value == null) return null
+        return gson.fromJson(value, Artists::class.java)
+    }
+
+    @TypeConverter
+    fun fromAlbum(value: Album?): String? {
+        return gson.toJson(value)
+    }
+
+    @TypeConverter
+    fun toAlbum(value: String?): Album? {
+        if (value == null) return null
+        return gson.fromJson(value, Album::class.java)
+    }
+
+    @TypeConverter
+    fun fromStringList(value: List<String>?): String? {
+        return gson.toJson(value)
+    }
+
+    @TypeConverter
+    fun toStringList(value: String?): List<String>? {
+        if (value == null) return null
+        val type = object : TypeToken<List<String>>() {}.type
+        return gson.fromJson(value, type)
+    }
+
+    @TypeConverter
+    fun fromDownloadStatus(value: DownloadStatus): String {
+        return value.name
+    }
+
+    @TypeConverter
+    fun toDownloadStatus(value: String): DownloadStatus {
+        return DownloadStatus.valueOf(value)
+    }
+}
+
+

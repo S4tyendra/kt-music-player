@@ -4,30 +4,30 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.BottomSheetScaffold
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.rememberBottomSheetScaffoldState
-import androidx.compose.material3.rememberStandardBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
 import `in`.devh.mymusic.player.MusicController
 import `in`.devh.mymusic.ui.home.HomeScreen
+import `in`.devh.mymusic.ui.navigation.Screen
+import `in`.devh.mymusic.ui.playlists.PlaylistsScreen
 import `in`.devh.mymusic.ui.player.FullPlayer
 import `in`.devh.mymusic.ui.player.MiniPlayer
+import `in`.devh.mymusic.ui.search.SearchScreen
+import `in`.devh.mymusic.ui.settings.SettingsScreen
 import `in`.devh.mymusic.ui.theme.MyMusicTheme
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MyMusicTheme {
+                val navController = rememberNavController()
                 val scaffoldState = rememberBottomSheetScaffoldState(
                     bottomSheetState = rememberStandardBottomSheetState(
                         skipHiddenState = false
@@ -75,29 +76,134 @@ class MainActivity : ComponentActivity() {
                     sheetPeekHeight = if (musicState.currentSong != null) 64.dp else 0.dp,
                     sheetDragHandle = null
                 ) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
-                        HomeScreen(
-                            onSongClick = { song ->
-                                musicController.playSong(song)
+                    Scaffold(
+                        modifier = Modifier.padding(innerPadding),
+                        bottomBar = {
+                            Column {
+                                // Mini Player
+                                if (scaffoldState.bottomSheetState.targetValue == SheetValue.PartiallyExpanded
+                                    && musicState.currentSong != null) {
+                                    MiniPlayer(
+                                        musicController = musicController,
+                                        onClick = { scope.launch { scaffoldState.bottomSheetState.expand() } }
+                                    )
+                                }
+
+                                // Bottom Navigation
+                                BottomNavigation(navController = navController)
+                            }
+                        }
+                    ) { contentPadding ->
+                        NavigationGraph(
+                            navController = navController,
+                            musicController = musicController,
+                            modifier = Modifier.padding(contentPadding),
+                            onExpandPlayer = {
                                 scope.launch { scaffoldState.bottomSheetState.expand() }
-                            },
-                            onAddToQueue = { song ->
-                                musicController.addSongToQueue(song)
                             }
                         )
-                        
-                        if (scaffoldState.bottomSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded 
-                            && musicState.currentSong != null) {
-                             Box(modifier = Modifier.align(Alignment.BottomCenter)) {
-                                 MiniPlayer(
-                                     musicController = musicController,
-                                     onClick = { scope.launch { scaffoldState.bottomSheetState.expand() } }
-                                 )
-                             }
-                        }
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+fun BottomNavigation(navController: NavHostController) {
+    val items = listOf(
+        BottomNavItem("Home", Icons.Default.Home, Screen.Home.route),
+        BottomNavItem("Search", Icons.Default.Search, Screen.Search.route),
+        BottomNavItem("Playlists", Icons.Default.LibraryMusic, Screen.Playlists.route),
+        BottomNavItem("Settings", Icons.Default.Settings, Screen.Settings.route)
+    )
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    NavigationBar {
+        items.forEach { item ->
+            NavigationBarItem(
+                icon = { Icon(item.icon, contentDescription = item.title) },
+                label = { Text(item.title) },
+                selected = currentRoute == item.route,
+                onClick = {
+                    navController.navigate(item.route) {
+                        popUpTo(navController.graph.startDestinationId) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun NavigationGraph(
+    navController: NavHostController,
+    musicController: MusicController,
+    modifier: Modifier = Modifier,
+    onExpandPlayer: () -> Unit
+) {
+    NavHost(
+        navController = navController,
+        startDestination = Screen.Home.route,
+        modifier = modifier
+    ) {
+        composable(Screen.Home.route) {
+            HomeScreen(
+                onSongClick = { song ->
+                    musicController.playSong(song)
+                    onExpandPlayer()
+                },
+                onAddToQueue = { song ->
+                    musicController.addSongToQueue(song)
+                }
+            )
+        }
+
+        composable(Screen.Search.route) {
+            SearchScreen(
+                onSongClick = { song ->
+                    musicController.playSong(song)
+                    onExpandPlayer()
+                },
+                onAlbumClick = { albumId ->
+                    navController.navigate(Screen.AlbumDetail.createRoute(albumId))
+                },
+                onAddToQueue = { song ->
+                    musicController.addSongToQueue(song)
+                }
+            )
+        }
+
+        composable(Screen.Playlists.route) {
+            PlaylistsScreen(
+                onPlaylistClick = { playlistId ->
+                    navController.navigate(Screen.PlaylistDetail.createRoute(playlistId))
+                },
+                onSongClick = { song ->
+                    musicController.playSong(song)
+                    onExpandPlayer()
+                }
+            )
+        }
+
+        composable(Screen.Settings.route) {
+            SettingsScreen()
+        }
+
+        composable(Screen.Queue.route) {
+            // QueueScreen implementation
+        }
+    }
+}
+
+data class BottomNavItem(
+    val title: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val route: String
+)

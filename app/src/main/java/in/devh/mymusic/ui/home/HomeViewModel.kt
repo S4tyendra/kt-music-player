@@ -27,81 +27,74 @@ class HomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-
-    private var searchJob: Job? = null
-    private var currentPage = 0
-    private var isLastPage = false
-
     init {
-        setupSearchDebounce()
-        // Load some initial data or empty state
+        loadTrendingSongs()
+        loadLatestSongs()
     }
 
-    @OptIn(FlowPreview::class)
-    private fun setupSearchDebounce() {
-        _searchQuery
-            .debounce(500L)
-            .distinctUntilChanged()
-            .filter { it.isNotBlank() }
-            .onEach { query ->
-                resetSearch()
-                performSearch(query)
-            }
-            .launchIn(viewModelScope)
-    }
-
-    fun onSearchQueryChanged(query: String) {
-        _searchQuery.value = query
-        if (query.isBlank()) {
-             _uiState.value = HomeUiState() // Reset to empty
-        }
-    }
-
-    private fun resetSearch() {
-        currentPage = 0
-        isLastPage = false
-        _uiState.value = _uiState.value.copy(songs = emptyList(), error = null)
-    }
-
-    private fun performSearch(query: String) {
-        if (isLastPage) return
-
+    private fun loadTrendingSongs() {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
-            
-            val result = repository.searchSongs(query, currentPage, 20)
-            
-            result.onSuccess { newSongs ->
-                if (newSongs.isEmpty()) {
-                    isLastPage = true
+            _uiState.value = _uiState.value.copy(isLoadingTrending = true)
+
+            // Using popular search queries as trending
+            val queries = listOf("trending", "top hits", "popular")
+            val allSongs = mutableListOf<Song>()
+
+            queries.forEach { query ->
+                repository.searchSongs(query, 0, 10).onSuccess { songs ->
+                    allSongs.addAll(songs)
                 }
-                val currentSongs = _uiState.value.songs.toMutableList()
-                currentSongs.addAll(newSongs)
+            }
+
+            _uiState.value = _uiState.value.copy(
+                trendingSongs = allSongs.distinctBy { it.id }.take(20),
+                isLoadingTrending = false
+            )
+        }
+    }
+
+    private fun loadLatestSongs() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingLatest = true)
+
+            // Using "new" and "latest" search queries
+            val queries = listOf("new songs", "latest", "2024")
+            val allSongs = mutableListOf<Song>()
+
+            queries.forEach { query ->
+                repository.searchSongs(query, 0, 10).onSuccess { songs ->
+                    allSongs.addAll(songs)
+                }
+            }
+
+            _uiState.value = _uiState.value.copy(
+                latestSongs = allSongs.distinctBy { it.id }.take(20),
+                isLoadingLatest = false
+            )
+        }
+    }
+
+    fun loadRecommendations(songId: String) {
+        viewModelScope.launch {
+            repository.getSongSuggestions(songId, 20).onSuccess { songs ->
                 _uiState.value = _uiState.value.copy(
-                    songs = currentSongs,
-                    isLoading = false,
-                    error = null
-                )
-            }.onFailure { error ->
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = error.message
+                    recommendedSongs = songs
                 )
             }
         }
     }
 
-    fun loadMore() {
-        if (_uiState.value.isLoading || isLastPage || _searchQuery.value.isBlank()) return
-        currentPage++
-        performSearch(_searchQuery.value)
+    fun refreshAll() {
+        loadTrendingSongs()
+        loadLatestSongs()
     }
 }
 
 data class HomeUiState(
-    val songs: List<Song> = emptyList(),
-    val isLoading: Boolean = false,
+    val trendingSongs: List<Song> = emptyList(),
+    val latestSongs: List<Song> = emptyList(),
+    val recommendedSongs: List<Song> = emptyList(),
+    val isLoadingTrending: Boolean = false,
+    val isLoadingLatest: Boolean = false,
     val error: String? = null
 )

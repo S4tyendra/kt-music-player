@@ -13,20 +13,30 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
+import `in`.devh.mymusic.data.local.SettingsDataStore
+import `in`.devh.mymusic.data.manager.CacheManager
+import `in`.devh.mymusic.data.manager.DownloadManager
 import `in`.devh.mymusic.data.model.Song
 import `in`.devh.mymusic.data.model.Artist
 import `in`.devh.mymusic.data.model.Artists
 import `in`.devh.mymusic.data.model.DownloadUrl
 import `in`.devh.mymusic.data.model.Image
+import `in`.devh.mymusic.data.repository.MusicRepository
 
 @Singleton
 class MusicController @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val settingsDataStore: SettingsDataStore,
+    private val cacheManager: CacheManager,
+    private val downloadManager: DownloadManager,
+    private val repository: MusicRepository
 ) {
 
     private var mediaControllerFuture: ListenableFuture<MediaController>? = null
@@ -38,6 +48,8 @@ class MusicController @Inject constructor(
     private val prefs: SharedPreferences = context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
 
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+
     init {
         val sessionToken = SessionToken(
             context,
@@ -48,6 +60,7 @@ class MusicController @Inject constructor(
             mediaController = mediaControllerFuture?.get()
             restoreQueue()
             setupPlayerListener()
+            applyCrossfade()
         }, MoreExecutors.directExecutor())
     }
 
@@ -63,6 +76,7 @@ class MusicController @Inject constructor(
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 updateState()
+                autoDownloadUpcoming()
             }
             
             override fun onPositionDiscontinuity(
@@ -94,7 +108,8 @@ class MusicController @Inject constructor(
                 playbackState = player.playbackState,
                 duration = player.duration.takeIf { it > 0 } ?: 0L,
                 currentPosition = player.currentPosition,
-                queue = queue
+                queue = queue,
+                currentIndex = player.currentMediaItemIndex
             )
         }
     }
@@ -108,43 +123,77 @@ class MusicController @Inject constructor(
         }
     }
 
-    fun playSong(song: Song) {
-        val mediaItem = createMediaItem(song)
+    private fun applyCrossfade() {
+        scope.launch {
+            val settings = settingsDataStore.settingsFlow.first()
+            // Note: Media3 doesn't have built-in crossfade like ExoPlayer v2
+            // This would require custom audio processing
+            // For now, we'll just store the setting
+        }
+    }
 
-        mediaController?.let { player ->
-            // Check if song is already in queue
-            var index = -1
-            for (i in 0 until player.mediaItemCount) {
-                if (player.getMediaItemAt(i).mediaId == song.id) {
-                    index = i
-                    break
+    fun playSong(song: Song, clearQueue: Boolean = false) {
+        scope.launch {
+            val mediaItem = createMediaItem(song)
+
+            mediaController?.let { player ->
+                if (clearQueue) {
+                    player.clearMediaItems()
+                    player.addMediaItem(mediaItem)
+                    player.prepare()
+                    player.play()
+                } else {
+                    // Check if song is already in queue
+                    var index = -1
+                    for (i in 0 until player.mediaItemCount) {
+                        if (player.getMediaItemAt(i).mediaId == song.id) {
+                            index = i
+                            break
+                        }
+                    }
+
+                    if (index != -1) {
+                        player.seekToDefaultPosition(index)
+                        player.play()
+                    } else {
+                        player.addMediaItem(mediaItem)
+                        player.seekToDefaultPosition(player.mediaItemCount - 1)
+                        player.prepare()
+                        player.play()
+                    }
                 }
             }
+        }
+    }
 
-            if (index != -1) {
-                player.seekToDefaultPosition(index)
-                player.play()
-            } else {
-                // Add to queue and play
-                // If we want to replace queue or just add?
-                // For "Home Song list", usually tapping a song plays it.
-                // Let's add it to the end and play it? Or clear queue and play?
-                // Requirement: "Queue Add, remove, reorder songs". 
-                // Let's implement: Tapping a song adds it to queue (if not present) and plays it.
-                // Or maybe clears queue? Let's just add to end and seek to it for now to avoid clearing manual queue.
-                player.addMediaItem(mediaItem)
-                player.seekToDefaultPosition(player.mediaItemCount - 1)
+    fun playQueue(songs: List<Song>, startIndex: Int = 0) {
+        scope.launch {
+            val mediaItems = songs.map { createMediaItem(it) }
+            mediaController?.let { player ->
+                player.setMediaItems(mediaItems, startIndex, 0)
                 player.prepare()
                 player.play()
             }
         }
     }
-    
+
     fun addSongToQueue(song: Song) {
-        val mediaItem = createMediaItem(song)
-        mediaController?.addMediaItem(mediaItem)
+        scope.launch {
+            val mediaItem = createMediaItem(song)
+            mediaController?.addMediaItem(mediaItem)
+        }
     }
-    
+
+    fun addNextInQueue(song: Song) {
+        scope.launch {
+            val mediaItem = createMediaItem(song)
+            mediaController?.let { player ->
+                val nextIndex = player.currentMediaItemIndex + 1
+                player.addMediaItem(nextIndex, mediaItem)
+            }
+        }
+    }
+
     fun removeSongFromQueue(index: Int) {
         mediaController?.removeMediaItem(index)
     }
@@ -171,9 +220,49 @@ class MusicController @Inject constructor(
         mediaController?.seekToPreviousMediaItem()
     }
     
-    private fun createMediaItem(song: Song): MediaItem {
+    fun setRepeatMode(mode: Int) {
+        mediaController?.repeatMode = mode
+    }
+
+    fun setShuffleEnabled(enabled: Boolean) {
+        mediaController?.shuffleModeEnabled = enabled
+    }
+
+    private fun autoDownloadUpcoming() {
+        scope.launch {
+            val settings = settingsDataStore.settingsFlow.first()
+            if (!settings.autoDownloadQueue) return@launch
+
+            mediaController?.let { player ->
+                val currentIndex = player.currentMediaItemIndex
+                val upcomingSongs = mutableListOf<Song>()
+
+                // Get next 5 songs in queue
+                for (i in 1..5) {
+                    val nextIndex = currentIndex + i
+                    if (nextIndex < player.mediaItemCount) {
+                        upcomingSongs.add(mapMediaItemToSong(player.getMediaItemAt(nextIndex)))
+                    }
+                }
+
+                // Add to download queue with priority
+                upcomingSongs.forEachIndexed { index, song ->
+                    val cachedPath = cacheManager.getDownloadedOrCachedPath(song.id)
+                    if (cachedPath == null) {
+                        repository.downloadSong(song, priority = 5 - index)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun createMediaItem(song: Song): MediaItem {
+        // Try to use cached/downloaded file first
+        val localPath = cacheManager.getDownloadedOrCachedPath(song.id)
+        val uri = localPath ?: song.getDownloadUrl() ?: song.url ?: ""
+
         return MediaItem.Builder()
-            .setUri(song.getDownloadUrl() ?: song.url ?: "")
+            .setUri(uri)
             .setMediaId(song.id)
             .setMediaMetadata(
                 MediaMetadata.Builder()
@@ -223,20 +312,28 @@ class MusicController @Inject constructor(
                 songs.add(mapMediaItemToSong(player.getMediaItemAt(i)))
             }
             prefs.edit().putString("queue", gson.toJson(songs)).apply()
+            prefs.edit().putInt("current_index", player.currentMediaItemIndex).apply()
         }
     }
     
     private fun restoreQueue() {
         val json = prefs.getString("queue", null)
+        val currentIndex = prefs.getInt("current_index", 0)
         if (json != null) {
             val type = object : TypeToken<List<Song>>() {}.type
             val songs: List<Song> = gson.fromJson(json, type)
             if (songs.isNotEmpty()) {
-                val mediaItems = songs.map { createMediaItem(it) }
-                mediaController?.setMediaItems(mediaItems)
-                mediaController?.prepare() // Ready to play
+                scope.launch {
+                    val mediaItems = songs.map { createMediaItem(it) }
+                    mediaController?.setMediaItems(mediaItems, currentIndex, 0)
+                    mediaController?.prepare()
+                }
             }
         }
+    }
+
+    fun cleanup() {
+        scope.cancel()
     }
 }
 
@@ -246,5 +343,6 @@ data class MusicState(
     val playbackState: Int = Player.STATE_IDLE,
     val currentPosition: Long = 0L,
     val duration: Long = 0L,
-    val queue: List<Song> = emptyList()
+    val queue: List<Song> = emptyList(),
+    val currentIndex: Int = -1
 )
