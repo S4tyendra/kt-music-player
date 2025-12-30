@@ -38,9 +38,8 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
-        if (player?.playWhenReady == false || player?.mediaItemCount == 0) {
-            stopSelf()
-        }
+        // Don't stop the service when task is removed
+        // Let the user control playback via notification
+        super.onTaskRemoved(rootIntent)
     }
 }

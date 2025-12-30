@@ -109,7 +109,9 @@ class MusicController @Inject constructor(
                 duration = player.duration.takeIf { it > 0 } ?: 0L,
                 currentPosition = player.currentPosition,
                 queue = queue,
-                currentIndex = player.currentMediaItemIndex
+                currentIndex = player.currentMediaItemIndex,
+                repeatMode = player.repeatMode,
+                shuffleEnabled = player.shuffleModeEnabled
             )
         }
     }
@@ -344,5 +346,7 @@ data class MusicState(
     val currentPosition: Long = 0L,
     val duration: Long = 0L,
     val queue: List<Song> = emptyList(),
-    val currentIndex: Int = -1
+    val currentIndex: Int = -1,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val shuffleEnabled: Boolean = false
 )

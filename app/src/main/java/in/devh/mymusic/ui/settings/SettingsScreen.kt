@@ -18,6 +18,12 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val settings by viewModel.settings.collectAsState()
+    val cacheSize by viewModel.cacheSize.collectAsState()
+
+    // Refresh cache size when screen appears
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel.refreshCacheSize()
+    }
 
     Scaffold(
         topBar = {
@@ -132,7 +138,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.error
                             )
                             Text(
-                                text = "Current size: ${formatBytes(viewModel.getCacheSize())}",
+                                text = "Current size: ${formatBytes(cacheSize)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

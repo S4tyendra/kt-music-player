@@ -229,6 +229,15 @@ class MusicRepository @Inject constructor(
         return songDao.getSongsByIds(playlist.songIds)
     }
 
+    suspend fun getPlaylistWithSongs(playlistId: Long): Pair<UserPlaylist?, List<Song>> {
+        val playlist = playlistDao.getPlaylistById(playlistId)
+        if (playlist == null) {
+            return Pair(null, emptyList())
+        }
+        val songs = songDao.getSongsByIds(playlist.songIds)
+        return Pair(playlist, songs)
+    }
+
     // Download Operations
     suspend fun downloadSong(song: Song, priority: Int = 0) {
         downloadManager.addToDownloadQueue(song, priority)

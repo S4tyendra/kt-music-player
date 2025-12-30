@@ -6,8 +6,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import `in`.devh.mymusic.data.local.AppSettings
 import `in`.devh.mymusic.data.local.SettingsDataStore
 import `in`.devh.mymusic.data.manager.CacheManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -24,6 +26,19 @@ class SettingsViewModel @Inject constructor(
             SharingStarted.WhileSubscribed(5000),
             AppSettings()
         )
+
+    private val _cacheSize = MutableStateFlow(0L)
+    val cacheSize: StateFlow<Long> = _cacheSize.asStateFlow()
+
+    init {
+        updateCacheSize()
+    }
+
+    private fun updateCacheSize() {
+        viewModelScope.launch {
+            _cacheSize.value = cacheManager.getCacheSize()
+        }
+    }
 
     fun updateAudioQuality(quality: String) {
         viewModelScope.launch {
@@ -70,11 +85,12 @@ class SettingsViewModel @Inject constructor(
     fun clearCache() {
         viewModelScope.launch {
             cacheManager.clearAllCache()
+            updateCacheSize()
         }
     }
 
-    fun getCacheSize(): Long {
-        return cacheManager.getCacheSize()
+    fun refreshCacheSize() {
+        updateCacheSize()
     }
 }
 

@@ -4,28 +4,29 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
+import `in`.devh.mymusic.data.local.SettingsDataStore
 import `in`.devh.mymusic.player.MusicController
+import `in`.devh.mymusic.ui.album.AlbumDetailScreen
 import `in`.devh.mymusic.ui.home.HomeScreen
 import `in`.devh.mymusic.ui.navigation.Screen
 import `in`.devh.mymusic.ui.playlists.PlaylistsScreen
 import `in`.devh.mymusic.ui.player.FullPlayer
 import `in`.devh.mymusic.ui.player.MiniPlayer
+import `in`.devh.mymusic.ui.playlists.PlaylistDetailScreen
 import `in`.devh.mymusic.ui.search.SearchScreen
 import `in`.devh.mymusic.ui.settings.SettingsScreen
 import `in`.devh.mymusic.ui.theme.MyMusicTheme
@@ -38,12 +39,25 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var musicController: MusicController
 
+    @Inject
+    lateinit var settingsDataStore: SettingsDataStore
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MyMusicTheme {
+            val settings by settingsDataStore.settingsFlow.collectAsState(
+                initial = `in`.devh.mymusic.data.local.AppSettings()
+            )
+
+            val isDarkTheme = when (settings.themeMode) {
+                "light" -> false
+                "dark" -> true
+                else -> isSystemInDarkTheme()
+            }
+
+            MyMusicTheme(darkTheme = isDarkTheme) {
                 val navController = rememberNavController()
                 val scaffoldState = rememberBottomSheetScaffoldState(
                     bottomSheetState = rememberStandardBottomSheetState(
@@ -194,6 +208,40 @@ fun NavigationGraph(
 
         composable(Screen.Settings.route) {
             SettingsScreen()
+        }
+
+        composable(
+            route = Screen.PlaylistDetail.route,
+            arguments = listOf(
+                androidx.navigation.navArgument("playlistId") {
+                    type = androidx.navigation.NavType.LongType
+                }
+            )
+        ) { backStackEntry ->
+            val playlistId = backStackEntry.arguments?.getLong("playlistId") ?: 0L
+            PlaylistDetailScreen(
+                playlistId = playlistId,
+                musicController = musicController,
+                onBack = { navController.popBackStack() },
+                onExpandPlayer = onExpandPlayer
+            )
+        }
+
+        composable(
+            route = Screen.AlbumDetail.route,
+            arguments = listOf(
+                androidx.navigation.navArgument("albumId") {
+                    type = androidx.navigation.NavType.StringType
+                }
+            )
+        ) { backStackEntry ->
+            val albumId = backStackEntry.arguments?.getString("albumId") ?: ""
+            AlbumDetailScreen(
+                albumId = albumId,
+                musicController = musicController,
+                onBack = { navController.popBackStack() },
+                onExpandPlayer = onExpandPlayer
+            )
         }
 
         composable(Screen.Queue.route) {
